@@ -3,15 +3,13 @@ import WebKit
 import UIKit
 
 enum MAXTab: Int, CaseIterable, Identifiable {
-    case chats, calls, contacts, settings
+    case chats, settings
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
         case .chats: return "Чаты"
-        case .calls: return "Звонки"
-        case .contacts: return "Контакты"
         case .settings: return "Настройки"
         }
     }
@@ -19,46 +17,40 @@ enum MAXTab: Int, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .chats: return "bubble.left.and.bubble.right.fill"
-        case .calls: return "phone.fill"
-        case .contacts: return "person.2.fill"
         case .settings: return "gearshape.fill"
         }
     }
 
-    var aliases: [String] {
+    var url: URL {
         switch self {
-        case .chats: return ["чаты", "чати", "chats", "сообщения"]
-        case .calls: return ["звонки", "calls"]
-        case .contacts: return ["контакты", "contacts", "люди"]
-        case .settings: return ["настройки", "settings", "профиль", "profile"]
+        case .chats: return URL(string: "https://web.max.ru/")!
+        case .settings: return URL(string: "https://web.max.ru/:settings")!
         }
     }
 
-    var fallbackPath: String {
-        switch self {
-        case .chats: return "/"
-        case .calls: return "/calls"
-        case .contacts: return "/contacts"
-        case .settings: return "/settings"
-        }
+    func matches(_ url: URL?) -> Bool {
+        guard let text = url?.absoluteString.lowercased() else { return false }
+        let showsSettings = text.contains(":settings")
+        return (self == .settings) == showsSettings
     }
 }
 
 final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    static let shared = MAXWebSession()
     static let home = URL(string: "https://web.max.ru/")!
 
     static let safariUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
 
+    let tab: MAXTab
     @Published var progress: Double = 0
     @Published var isLoading = false
     @Published var failure: String?
-    @Published var detectedLabels: [String] = []
 
     let webView: WKWebView
     private var progressObservation: NSKeyValueObservation?
 
-    override init() {
+    init(tab: MAXTab) {
+        self.tab = tab
+
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -68,7 +60,7 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(
-            source: MAXWebSession.bootstrapScript,
+            source: MAXWebSession.navigationScript,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
@@ -76,8 +68,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
-
-        controller.add(self, name: "maxair")
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -92,152 +82,127 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    static let bootstrapScript = #"""
+    static let navigationScript = #"""
     (() => {
-      if (window.__maxAirInit) { window.__maxAirHide(); return; }
-      window.__maxAirInit = true;
-
-      const send = (payload) => {
-        try { window.webkit.messageHandlers.maxair.postMessage(payload); } catch (e) {}
-      };
-
-      const labelOf = (el) => {
-        if (!el) return '';
-        const own = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
-        if (own) return own;
-        const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (t) return t.slice(0, 20);
-        const img = el.querySelector('img[alt]');
-        return img ? (img.getAttribute('alt') || '').trim() : '';
-      };
-
-      function findBars() {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const out = [];
-        const nodes = document.body.getElementsByTagName('*');
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i];
-          if (el.hasAttribute('data-maxair-bar')) continue;
-          if (el.children.length < 2) continue;
-          const r = el.getBoundingClientRect();
-          if (!r || r.height < 34 || r.height > 170) continue;
-          if (r.width < vw * 0.6) continue;
-          if (vh - r.bottom > 32) continue;
-          if (el.querySelector('input, textarea, [contenteditable="true"], video')) continue;
-
-          let items = Array.from(el.querySelectorAll('a,button,[role="button"],[role="link"],[role="tab"]'))
-            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 14 && b.height > 14; });
-          if (items.length < 2) {
-            items = Array.from(el.children).filter(k => {
-              const b = k.getBoundingClientRect();
-              return b.height >= 20 && b.width >= 20;
-            });
-          }
-          if (items.length < 2) continue;
-
-          let anchored = false;
-          let node = el;
-          let depth = 0;
-          while (node && node !== document.body && depth < 6) {
-            const pos = getComputedStyle(node).position;
-            if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') { anchored = true; break; }
-            node = node.parentElement;
-            depth++;
-          }
-
-          const labels = items.map(labelOf);
-          const known = labels.filter(t => t && ['чат','звон','контакт','настрой','профил','chat','call','contact','setting'].some(w => t.toLowerCase().indexOf(w) >= 0)).length;
-
-          out.push({ el, items, labels, anchored, known, score: (anchored ? 120 : 0) + items.length * 12 + known * 60 - Math.abs(72 - r.height) });
-        }
-        return out;
+      if (window.__maxAirNav) {
+        window.__maxAirFix();
+        return;
       }
+      window.__maxAirNav = true;
 
-      let sig = '';
-      window.__maxAirItems = [];
-
-      window.__maxAirHide = () => {
-        const bars = findBars();
-        if (!bars.length) {
-          if (sig !== '') { sig = ''; window.__maxAirItems = []; send({ labels: [] }); }
-          return;
-        }
-        bars.sort((a, b) => b.score - a.score);
-        const best = bars[0];
-
-        const toHide = [best.el];
-        let p = best.el.parentElement;
+      const isFixedOrSticky = (el) => {
+        let node = el;
         let depth = 0;
-        while (p && p !== document.body && depth < 4) {
-          const r = p.getBoundingClientRect();
-          const pos = getComputedStyle(p).position;
-          if ((pos === 'fixed' || pos === 'absolute') && r.height <= 220 && r.width >= window.innerWidth * 0.6) {
-            toHide.push(p);
-          }
-          p = p.parentElement;
+        while (node && node !== document.body && depth < 3) {
+          const pos = getComputedStyle(node).position;
+          if (pos === 'fixed' || pos === 'sticky') return true;
+          node = node.parentElement;
           depth++;
         }
+        return false;
+      };
 
-        toHide.forEach(el => {
-          el.setAttribute('data-maxair-bar', '1');
-          el.style.setProperty('visibility', 'hidden', 'important');
-          el.style.setProperty('pointer-events', 'none', 'important');
+      function findPanel() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const found = [];
+        const nodes = document.body.getElementsByTagName('*');
+
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          if (!el.children || el.children.length < 2) continue;
+          const r = el.getBoundingClientRect();
+          if (!r || r.height < 30 || r.height > 150) continue;
+          if (vh - r.bottom > 104) continue;
+          if (r.width < vw * 0.7) continue;
+          if (el.querySelector('input, textarea, [contenteditable="true"], video')) continue;
+
+          let items = Array.from(el.querySelectorAll('a,button,[role="button"],[role="tab"],[role="link"],li'))
+            .filter(k => { const b = k.getBoundingClientRect(); return b.height > 18 && b.width > 18; });
+          if (items.length < 3) continue;
+
+          let known = 0;
+          items.forEach(k => {
+            const t = ((k.textContent || '') + ' ' + (k.getAttribute('aria-label') || '')).toLowerCase();
+            if (/чат|звон|контакт|настрой|профил|chat|call|contact|setting/.test(t)) known++;
+          });
+
+          found.push({
+            el,
+            items,
+            known,
+            sticky: isFixedOrSticky(el),
+            score: known * 100 + (isFixedOrSticky(el) ? 60 : 0) + items.length * 5
+          });
+        }
+        return found;
+      }
+
+      let applied = [];
+
+      window.__maxAirClear = () => {
+        applied.forEach(el => {
+          el.style.removeProperty('visibility');
+          el.style.removeProperty('pointer-events');
+          el.removeAttribute('data-maxair-panel');
         });
+        applied = [];
+      };
+
+      window.__maxAirFix = () => {
+        if (window.location.pathname.indexOf('settings') >= 0) {
+          window.__maxAirClear();
+          return;
+        }
+
+        const panels = findPanel();
+        if (!panels.length) {
+          window.__maxAirClear();
+          return;
+        }
+
+        panels.sort((a, b) => b.score - a.score);
+        const best = panels[0];
+
+        if (applied.indexOf(best.el) < 0) {
+          window.__maxAirClear();
+          best.el.setAttribute('data-maxair-panel', '1');
+          best.el.style.setProperty('visibility', 'hidden', 'important');
+          best.el.style.setProperty('pointer-events', 'none', 'important');
+          applied = [best.el];
+
+          let p = best.el.parentElement;
+          let depth = 0;
+          while (p && p !== document.body && depth < 3) {
+            const pos = getComputedStyle(p).position;
+            if (pos === 'fixed' || pos === 'absolute') {
+              p.style.setProperty('visibility', 'hidden', 'important');
+              applied.push(p);
+              break;
+            }
+            p = p.parentElement;
+            depth++;
+          }
+        }
 
         if (!document.getElementById('maxair-pad')) {
           const st = document.createElement('style');
           st.id = 'maxair-pad';
-          st.textContent = 'body{padding-bottom:96px !important;}';
+          st.textContent = '#app, body { padding-bottom: 104px !important; }';
           document.documentElement.appendChild(st);
         }
-
-        window.__maxAirItems = best.items;
-        const labels = best.labels.map(t => (t || '').trim());
-        const next = labels.join('|');
-        if (next !== sig) { sig = next; send({ labels: labels }); }
       };
 
-      const fire = (target) => {
-        const box = target.getBoundingClientRect();
-        const x = box.left + Math.max(1, box.width / 2);
-        const y = box.top + Math.max(1, box.height / 2);
-        ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(type => {
-          try {
-            const ev = type.indexOf('pointer') === 0
-              ? new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'touch' })
-              : new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-            target.dispatchEvent(ev);
-          } catch (e) {}
-        });
-      };
-
-      window.__maxAirTapIndex = (index) => {
-        const el = window.__maxAirItems[index];
-        if (!el) return 'no-item';
-        try {
-          const inner = el.querySelector('a, button, [role="button"], [role="link"], [role="tab"]');
-          fire(inner || el);
-          return 'clicked';
-        } catch (e) { return 'error'; }
-      };
-
-      window.__maxAirHide();
-      setInterval(window.__maxAirHide, 600);
+      window.__maxAirFix();
+      setInterval(window.__maxAirFix, 500);
       try {
-        new MutationObserver(() => window.__maxAirHide())
-          .observe(document.documentElement, { childList: true, subtree: true });
+        new MutationObserver(() => window.__maxAirFix())
+          .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
       } catch (e) {}
     })();
     """#
 
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "maxair", let body = message.body as? [String: Any] else { return }
-        let labels = body["labels"] as? [String] ?? []
-        DispatchQueue.main.async { [weak self] in
-            self?.detectedLabels = labels
-        }
-    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) { }
 
     func loadIfNeeded() {
         guard webView.url == nil else { return }
@@ -247,7 +212,7 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     func load() {
         failure = nil
         isLoading = true
-        var request = URLRequest(url: Self.home)
+        var request = URLRequest(url: tab.url)
         request.setValue(Self.safariUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("ru-RU,ru;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
         webView.load(request)
@@ -269,33 +234,10 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
             modifiedSince: .distantPast
         ) { [weak self] in
             DispatchQueue.main.async {
-                self?.load()
+                self?.webView.load(URLRequest(url: MAXWebSession.home))
                 completion()
             }
         }
-    }
-
-    func tap(_ tab: MAXTab) {
-        webView.evaluateJavaScript("window.__maxAirHide(); window.__maxAirTapIndex(\(indexFor(tab)))") { [weak self] result, _ in
-            guard let self else { return }
-            if (result as? String) != "clicked" {
-                self.openByPath(tab)
-            }
-        }
-    }
-
-    private func indexFor(_ tab: MAXTab) -> Int {
-        for (index, label) in detectedLabels.enumerated() {
-            let lowered = label.lowercased()
-            if tab.aliases.contains(where: { lowered.contains($0) }) {
-                return index
-            }
-        }
-        return tab.rawValue
-    }
-
-    private func openByPath(_ tab: MAXTab) {
-        webView.evaluateJavaScript("location.assign('https://web.max.ru\(tab.fallbackPath)')") { _, _ in }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -305,7 +247,7 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
-        webView.evaluateJavaScript(Self.bootstrapScript) { _, _ in }
+        webView.evaluateJavaScript(Self.navigationScript) { _, _ in }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -402,4 +344,88 @@ struct MAXWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) { }
+}
+
+struct TabScreen: View {
+    let tab: MAXTab
+
+    @StateObject private var session: MAXWebSession
+    @State private var showSettingsSheet = false
+
+    init(tab: MAXTab) {
+        self.tab = tab
+        _session = StateObject(wrappedValue: MAXWebSession(tab: tab))
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            MAXWebView(session: session)
+                .ignoresSafeArea(.keyboard)
+
+            if session.isLoading {
+                ProgressBar(value: session.progress)
+            }
+
+            if let failure = session.failure {
+                Color(.systemBackground).ignoresSafeArea()
+                ConnectionView(text: failure) {
+                    Haptics.tap()
+                    session.reload()
+                }
+            }
+        }
+        .onAppear { session.loadIfNeeded() }
+    }
+}
+
+private struct ProgressBar: View {
+    let value: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.clear)
+                Capsule()
+                    .fill(Theme.brand)
+                    .frame(width: max(28, proxy.size.width * min(max(value, 0.04), 1)), height: 3)
+                    .animation(.easeOut(duration: 0.25), value: value)
+            }
+        }
+        .frame(height: 3)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+struct ConnectionView: View {
+    let text: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(Theme.accent)
+
+            Text(text)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+
+            Text("Проверьте интернет и попробуйте снова.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button(action: retry) {
+                Text("Повторить")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 12)
+                    .background(Theme.brand, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+        }
+        .padding(30)
+        .frame(maxWidth: 320)
+    }
 }
