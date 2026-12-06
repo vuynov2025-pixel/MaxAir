@@ -1,0 +1,51 @@
+name: MaxAir
+options:
+  bundleIdPrefix: com.vuynov2025pixel
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: ru
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targets:
+  MaxAir:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: MAX Air
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Automatic
+        ITSAppUsesNonExemptEncryption: false
+        NSContactsUsageDescription: "Контакты нужны, чтобы показать список людей и быстро открыть чат в MAX."
+        NSFaceIDUsageDescription: "Face ID защищает переписку при возврате в приложение."
+        NSCameraUsageDescription: "Камера нужна для фото и видеозвонков внутри MAX."
+        NSMicrophoneUsageDescription: "Микрофон нужен для голосовых сообщений и звонков MAX."
+        NSPhotoLibraryUsageDescription: "Доступ к фото нужен, чтобы отправлять снимки в чатах MAX."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vuynov2025pixel.MaxAir
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: App/Info.plist
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        ENABLE_PREVIEWS: YES
