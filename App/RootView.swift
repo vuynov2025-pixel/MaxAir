@@ -39,6 +39,14 @@ struct RootView: View {
             .padding(.trailing, 8)
             .opacity(0.85)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            CustomTabBar(selection: Binding(
+                get: { session.activeTab },
+                set: { session.select($0) }
+            ))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 2)
+        }
         .sheet(isPresented: $showSettings) {
             SettingsScreen()
                 .presentationDetents([.medium, .large])
