@@ -99,7 +99,7 @@ struct ContactsScreen: View {
             ZStack {
                 AuroraBackground()
 
-                if model.status == .authorized || model.status == .limited {
+                if model.status == .authorized {
                     list
                 } else {
                     permissionState
