@@ -2,13 +2,10 @@ import SwiftUI
 import WebKit
 import UIKit
 
-enum MAXTab: String, CaseIterable, Identifiable {
-    case chats
-    case calls
-    case contacts
-    case settings
+enum MAXTab: Int, CaseIterable, Identifiable {
+    case chats, calls, contacts, settings
 
-    var id: String { rawValue }
+    var id: Int { rawValue }
 
     var title: String {
         switch self {
@@ -37,26 +34,17 @@ enum MAXTab: String, CaseIterable, Identifiable {
         }
     }
 
-    var paths: [String] {
+    var fallbackPath: String? {
         switch self {
-        case .chats: return ["/chats", "/", "/index.html"]
-        case .calls: return ["/calls"]
-        case .contacts: return ["/contacts"]
-        case .settings: return ["/settings"]
-        }
-    }
-
-    var hashRoutes: [String] {
-        switch self {
-        case .chats: return ["#/chats", "#/", "#"]
-        case .calls: return ["#/calls"]
-        case .contacts: return ["#/contacts"]
-        case .settings: return ["#/settings"]
+        case .chats: return "/"
+        case .calls: return "/calls"
+        case .contacts: return "/contacts"
+        case .settings: return "/settings"
         }
     }
 }
 
-final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     static let shared = MAXWebSession()
     static let home = URL(string: "https://web.max.ru/")!
 
@@ -65,13 +53,12 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     @Published var progress: Double = 0
     @Published var isLoading = false
     @Published var failure: String?
+    @Published var serverBarHidden = false
+    @Published var detectedLabels: [String] = []
     @Published var activeTab: MAXTab = .chats
-    @Published var hideServerBar = true
-    @Published var loggedIn = false
 
     let webView: WKWebView
     private var progressObservation: NSKeyValueObservation?
-    private var hideScript: WKUserScript?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -81,15 +68,18 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
 
-        let barHider = WKUserScript(
-            source: Self.barHidingScript,
+        let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(
+            source: MAXWebSession.bootstrapScript,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
-        )
-        configuration.userContentController.addUserScript(barHider)
+        ))
+        configuration.userContentController = controller
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+
+        controller.add(self, name: "maxair")
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -97,7 +87,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         webView.isOpaque = true
         webView.scrollView.backgroundColor = .systemBackground
         webView.customUserAgent = Self.safariUserAgent
-        webView.scrollView.contentInsetAdjustmentBehavior = .automatic
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
             let value = view.estimatedProgress
@@ -105,24 +94,127 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    static let barHidingScript = """
+    static let bootstrapScript = #"""
     (() => {
-      if (window.__maxAirBarHider) return;
-      window.__maxAirBarHider = true;
-      const css = document.createElement('style');
-      css.id = 'maxair-hide-bar';
-      css.textContent = `
-        [class*="tabbar"], [class*="TabBar"], [class*="tab-bar"],
-        [class*="navigation-bar"]:not([class*="desktop"]),
-        [class*="bottom-nav"], [class*="bottomNav"],
-        nav[class*="bottom"], footer[class*="bottom"] {
-          display: none !important;
+      if (window.__maxAirInit) { window.__maxAirHide(); return; }
+      window.__maxAirInit = true;
+
+      const send = (payload) => {
+        try { window.webkit.messageHandlers.maxair.postMessage(payload); } catch (e) {}
+      };
+
+      const WORDS = ['чаты', 'звонки', 'контакты', 'настройки', 'chats', 'calls', 'contacts', 'settings'];
+
+      const clickable = (el) => {
+        if (!el) return null;
+        let node = el;
+        let depth = 0;
+        while (node && node !== document.body && depth < 10) {
+          const tag = node.tagName;
+          const role = node.getAttribute('role');
+          if (tag === 'A' || tag === 'BUTTON' || role === 'button' || role === 'link' || role === 'tab' || node.tabIndex >= 0) {
+            return node;
+          }
+          node = node.parentElement;
+          depth++;
         }
-        body { padding-bottom: 96px !important; }
-      `;
-      document.documentElement.appendChild(css);
+        return null;
+      };
+
+      function findBar() {
+        const vh = window.innerHeight;
+        const nodes = document.body.getElementsByTagName('*');
+        let best = null;
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          if (el.children.length < 3) continue;
+          const r = el.getBoundingClientRect();
+          if (!r || r.height < 34 || r.height > 150) continue;
+          if (r.width < window.innerWidth * 0.6) continue;
+          if (r.bottom < vh - 26) continue;
+          if (el.querySelector('input, textarea, [contenteditable="true"]')) continue;
+          const kids = Array.from(el.querySelectorAll('a,button,[role="button"],[role="link"],[role="tab"]'))
+            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 14 && b.height > 14; });
+          if (kids.length < 3) continue;
+          const texts = kids.map(k => (k.textContent || '').trim().toLowerCase()).filter(Boolean);
+          const hits = texts.filter(t => WORDS.some(w => t.indexOf(w) >= 0)).length;
+          if (hits < 1) continue;
+          const score = hits * 100 + kids.length;
+          if (!best || score > best.score) best = { el, kids, score, hits };
+        }
+        return best;
+      }
+
+      let lastSig = '';
+      let lastEl = null;
+
+      window.__maxAirHide = () => {
+        const bar = findBar();
+        if (!bar) {
+          if (lastSig !== '') { lastSig = ''; send({ hidden: false, labels: [] }); }
+          return;
+        }
+        lastEl = bar.el;
+        bar.el.style.setProperty('visibility', 'hidden', 'important');
+        bar.el.style.setProperty('pointer-events', 'none', 'important');
+
+        if (!document.getElementById('maxair-pad')) {
+          const st = document.createElement('style');
+          st.id = 'maxair-pad';
+          st.textContent = 'body{padding-bottom:104px !important;}';
+          document.documentElement.appendChild(st);
+        }
+
+        const labels = bar.kids.map(k => (k.textContent || '').trim()).filter(Boolean);
+        const sig = labels.join('|');
+        if (sig !== lastSig) { lastSig = sig; send({ hidden: true, labels: labels }); }
+      };
+
+      window.__maxAirTap = (label) => {
+        const want = (label || '').trim().toLowerCase();
+        const nodes = document.body.getElementsByTagName('*');
+        const matches = [];
+        for (let i = 0; i < nodes.length; i++) {
+          const t = (nodes[i].textContent || '').trim().toLowerCase();
+          if (t === want) matches.push(nodes[i]);
+        }
+        for (const m of matches) {
+          const target = clickable(m);
+          if (!target) continue;
+          try {
+            const box = target.getBoundingClientRect();
+            const x = box.left + box.width / 2;
+            const y = box.top + box.height / 2;
+            ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(type => {
+              const ev = type.startsWith('pointer')
+                ? new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y })
+                : new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+              target.dispatchEvent(ev);
+            });
+            return 'clicked';
+          } catch (e) {}
+        }
+        return 'not-found';
+      };
+
+      window.__maxAirHide();
+      setInterval(window.__maxAirHide, 800);
+      try {
+        new MutationObserver(() => window.__maxAirHide())
+          .observe(document.documentElement, { childList: true, subtree: true });
+      } catch (e) {}
     })();
-    """
+    """#
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "maxair", let body = message.body as? [String: Any] else { return }
+        let hidden = body["hidden"] as? Bool ?? false
+        let labels = body["labels"] as? [String] ?? []
+        DispatchQueue.main.async { [weak self] in
+            self?.serverBarHidden = hidden
+            self?.detectedLabels = labels
+        }
+    }
 
     func loadIfNeeded() {
         guard webView.url == nil else { return }
@@ -160,45 +252,19 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
-    func select(_ tab: MAXTab) {
-        guard tab != activeTab else { return }
+    func tap(_ tab: MAXTab) {
         activeTab = tab
-        navigate(to: tab)
-    }
-
-    private func navigate(to tab: MAXTab) {
-        webView.evaluateJavaScript("window.location.hash") { [weak self] value, _ in
+        webView.evaluateJavaScript("window.__maxAirHide(); window.__maxAirTap('\(tab.title)')") { [weak self] result, _ in
             guard let self else { return }
-            let current = (value as? String) ?? ""
-            for route in tab.hashRoutes where route != "#" {
-                if current.contains(route.dropFirst(2)) { return }
-            }
-            DispatchQueue.main.async {
-                self.webView.evaluateJavaScript(self.navigationScript(for: tab)) { _, error in
-                    if let error {
-                        self.webView.evaluateJavaScript("window.__maxAirGo('\(tab.rawValue)')") { _, _ in }
-                        _ = error
-                    }
-                }
+            if (result as? String) == "not-found" {
+                self.openByPath(tab)
             }
         }
     }
 
-    private func navigationScript(for tab: MAXTab) -> String {
-        let label = tab.title
-        let path = tab.paths.first ?? "/"
-        return """
-        (() => {
-          const label = '\(label)';
-          const path = '\(path)';
-          const nodes = Array.from(document.querySelectorAll('[role="link"],[role="button"],a,button,[class*="tab"],[class*="nav"]'));
-          const match = nodes.find(n => (n.textContent || '').trim().toLowerCase() === label.toLowerCase()
-                                    || (n.getAttribute('aria-label') || '').toLowerCase().indexOf(label.toLowerCase()) >= 0);
-          if (match) { match.click(); return 'clicked'; }
-          if (path !== '/') { window.location.hash = '#' + path; return 'hash'; }
-          return 'none';
-        })();
-        """
+    private func openByPath(_ tab: MAXTab) {
+        guard let path = tab.fallbackPath else { return }
+        webView.evaluateJavaScript("location.assign('https://web.max.ru\(path)')") { _, _ in }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -208,9 +274,7 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
-        if hideServerBar {
-            webView.evaluateJavaScript(Self.barHidingScript) { _, _ in }
-        }
+        webView.evaluateJavaScript(Self.bootstrapScript) { _, _ in }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

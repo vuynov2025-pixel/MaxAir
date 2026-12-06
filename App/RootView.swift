@@ -3,7 +3,6 @@ import UIKit
 
 struct RootView: View {
     @EnvironmentObject private var session: MAXWebSession
-    @State private var showSettings = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -23,34 +22,19 @@ struct RootView: View {
                     session.reload()
                 }
             }
-
-            Button {
-                Haptics.soft()
-                showSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.15), lineWidth: 1))
-            }
-            .padding(.top, 2)
-            .padding(.trailing, 8)
-            .opacity(0.85)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            CustomTabBar(selection: Binding(
-                get: { session.activeTab },
-                set: { session.select($0) }
-            ))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 2)
+            if session.serverBarHidden {
+                CustomTabBar(selection: Binding(
+                    get: { session.activeTab },
+                    set: { session.tap($0) }
+                ))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsScreen()
-                .presentationDetents([.medium, .large])
-        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: session.serverBarHidden)
         .onAppear { session.loadIfNeeded() }
     }
 }
