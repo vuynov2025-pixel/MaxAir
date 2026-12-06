@@ -24,7 +24,7 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if session.serverBarHidden {
+            if !session.detectedLabels.isEmpty {
                 CustomTabBar(selection: Binding(
                     get: { session.activeTab },
                     set: { session.tap($0) }
@@ -34,7 +34,7 @@ struct RootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: session.serverBarHidden)
+        .animation(.spring(response: 0.42, dampingFraction: 0.85), value: session.detectedLabels.isEmpty)
         .onAppear { session.loadIfNeeded() }
     }
 }

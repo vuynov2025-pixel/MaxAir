@@ -34,7 +34,16 @@ enum MAXTab: Int, CaseIterable, Identifiable {
         }
     }
 
-    var fallbackPath: String? {
+    var aliases: [String] {
+        switch self {
+        case .chats: return ["чаты", "чати", "chats", "chat"]
+        case .calls: return ["звонки", "calls", "call"]
+        case .contacts: return ["контакты", "contacts", "contact"]
+        case .settings: return ["настройки", "settings", "setting"]
+        }
+    }
+
+    var fallbackPath: String {
         switch self {
         case .chats: return "/"
         case .calls: return "/calls"
@@ -53,7 +62,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     @Published var progress: Double = 0
     @Published var isLoading = false
     @Published var failure: String?
-    @Published var serverBarHidden = false
     @Published var detectedLabels: [String] = []
     @Published var activeTab: MAXTab = .chats
 
@@ -105,22 +113,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
       const WORDS = ['чаты', 'звонки', 'контакты', 'настройки', 'chats', 'calls', 'contacts', 'settings'];
 
-      const clickable = (el) => {
-        if (!el) return null;
-        let node = el;
-        let depth = 0;
-        while (node && node !== document.body && depth < 10) {
-          const tag = node.tagName;
-          const role = node.getAttribute('role');
-          if (tag === 'A' || tag === 'BUTTON' || role === 'button' || role === 'link' || role === 'tab' || node.tabIndex >= 0) {
-            return node;
-          }
-          node = node.parentElement;
-          depth++;
-        }
-        return null;
-      };
-
       function findBar() {
         const vh = window.innerHeight;
         const nodes = document.body.getElementsByTagName('*');
@@ -129,34 +121,34 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
           const el = nodes[i];
           if (el.children.length < 3) continue;
           const r = el.getBoundingClientRect();
-          if (!r || r.height < 34 || r.height > 150) continue;
-          if (r.width < window.innerWidth * 0.6) continue;
-          if (r.bottom < vh - 26) continue;
+          if (!r || r.height < 30 || r.height > 160) continue;
+          if (r.width < window.innerWidth * 0.55) continue;
+          if (r.bottom < vh - 28) continue;
           if (el.querySelector('input, textarea, [contenteditable="true"]')) continue;
           const kids = Array.from(el.querySelectorAll('a,button,[role="button"],[role="link"],[role="tab"]'))
-            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 14 && b.height > 14; });
-          if (kids.length < 3) continue;
-          const texts = kids.map(k => (k.textContent || '').trim().toLowerCase()).filter(Boolean);
+            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 12 && b.height > 12; });
+          if (kids.length < 2) continue;
+          const texts = kids.map(k => (k.textContent || k.getAttribute('aria-label') || '').trim().toLowerCase());
           const hits = texts.filter(t => WORDS.some(w => t.indexOf(w) >= 0)).length;
-          if (hits < 1) continue;
-          const score = hits * 100 + kids.length;
+          const score = hits * 200 + kids.length * 10 + (el.tagName === 'NAV' ? 50 : 0);
           if (!best || score > best.score) best = { el, kids, score, hits };
         }
         return best;
       }
 
       let lastSig = '';
-      let lastEl = null;
+      window.__maxAirItems = [];
 
       window.__maxAirHide = () => {
         const bar = findBar();
         if (!bar) {
-          if (lastSig !== '') { lastSig = ''; send({ hidden: false, labels: [] }); }
+          if (lastSig !== '') { lastSig = ''; window.__maxAirItems = []; send({ labels: [] }); }
           return;
         }
-        lastEl = bar.el;
+        window.__maxAirItems = bar.kids;
         bar.el.style.setProperty('visibility', 'hidden', 'important');
         bar.el.style.setProperty('pointer-events', 'none', 'important');
+        bar.el.setAttribute('data-maxair-hidden', '1');
 
         if (!document.getElementById('maxair-pad')) {
           const st = document.createElement('style');
@@ -165,34 +157,44 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
           document.documentElement.appendChild(st);
         }
 
-        const labels = bar.kids.map(k => (k.textContent || '').trim()).filter(Boolean);
+        const labels = bar.kids.map(k => (k.textContent || k.getAttribute('aria-label') || '').trim()).filter(Boolean);
         const sig = labels.join('|');
-        if (sig !== lastSig) { lastSig = sig; send({ hidden: true, labels: labels }); }
+        if (sig !== lastSig) { lastSig = sig; send({ labels: labels }); }
+      };
+
+      const fire = (target) => {
+        const box = target.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const y = box.top + box.height / 2;
+        ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(t => {
+          const ev = t.indexOf('pointer') === 0
+            ? new PointerEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y })
+            : new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+          target.dispatchEvent(ev);
+        });
+      };
+
+      window.__maxAirTapIndex = (index) => {
+        const el = window.__maxAirItems[index];
+        if (!el) return 'no-item';
+        try { fire(el); return 'clicked'; } catch (e) { return 'error'; }
       };
 
       window.__maxAirTap = (label) => {
         const want = (label || '').trim().toLowerCase();
         const nodes = document.body.getElementsByTagName('*');
-        const matches = [];
         for (let i = 0; i < nodes.length; i++) {
-          const t = (nodes[i].textContent || '').trim().toLowerCase();
-          if (t === want) matches.push(nodes[i]);
-        }
-        for (const m of matches) {
-          const target = clickable(m);
-          if (!target) continue;
-          try {
-            const box = target.getBoundingClientRect();
-            const x = box.left + box.width / 2;
-            const y = box.top + box.height / 2;
-            ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(type => {
-              const ev = type.startsWith('pointer')
-                ? new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y })
-                : new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-              target.dispatchEvent(ev);
-            });
-            return 'clicked';
-          } catch (e) {}
+          if ((nodes[i].textContent || '').trim().toLowerCase() !== want) continue;
+          let node = nodes[i];
+          let depth = 0;
+          while (node && node !== document.body && depth < 10) {
+            const role = node.getAttribute('role');
+            if (node.tagName === 'A' || node.tagName === 'BUTTON' || role === 'button' || role === 'link' || role === 'tab') {
+              try { fire(node); return 'clicked'; } catch (e) { return 'error'; }
+            }
+            node = node.parentElement;
+            depth++;
+          }
         }
         return 'not-found';
       };
@@ -208,10 +210,8 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "maxair", let body = message.body as? [String: Any] else { return }
-        let hidden = body["hidden"] as? Bool ?? false
         let labels = body["labels"] as? [String] ?? []
         DispatchQueue.main.async { [weak self] in
-            self?.serverBarHidden = hidden
             self?.detectedLabels = labels
         }
     }
@@ -254,17 +254,40 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func tap(_ tab: MAXTab) {
         activeTab = tab
+
+        if let index = indexFor(tab) {
+            webView.evaluateJavaScript("window.__maxAirTapIndex(\(index))") { [weak self] result, _ in
+                guard let self else { return }
+                if (result as? String) != "clicked" {
+                    self.tapByText(tab)
+                }
+            }
+            return
+        }
+        tapByText(tab)
+    }
+
+    private func indexFor(_ tab: MAXTab) -> Int? {
+        for (index, label) in detectedLabels.enumerated() {
+            let lowered = label.lowercased()
+            if tab.aliases.contains(where: { lowered.contains($0) }) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    private func tapByText(_ tab: MAXTab) {
         webView.evaluateJavaScript("window.__maxAirHide(); window.__maxAirTap('\(tab.title)')") { [weak self] result, _ in
             guard let self else { return }
-            if (result as? String) == "not-found" {
+            if (result as? String) == "not-found" || (result as? String) == "no-item" {
                 self.openByPath(tab)
             }
         }
     }
 
     private func openByPath(_ tab: MAXTab) {
-        guard let path = tab.fallbackPath else { return }
-        webView.evaluateJavaScript("location.assign('https://web.max.ru\(path)')") { _, _ in }
+        webView.evaluateJavaScript("location.assign('https://web.max.ru\(tab.fallbackPath)')") { _, _ in }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
