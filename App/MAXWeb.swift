@@ -25,21 +25,12 @@ enum MAXTab: Int, CaseIterable, Identifiable {
         }
     }
 
-    var iconOutline: String {
-        switch self {
-        case .chats: return "bubble.left.and.bubble.right"
-        case .calls: return "phone"
-        case .contacts: return "person.2"
-        case .settings: return "gearshape"
-        }
-    }
-
     var aliases: [String] {
         switch self {
-        case .chats: return ["чаты", "чати", "chats", "chat"]
-        case .calls: return ["звонки", "calls", "call"]
-        case .contacts: return ["контакты", "contacts", "contact"]
-        case .settings: return ["настройки", "settings", "setting"]
+        case .chats: return ["чаты", "чати", "chats", "сообщения"]
+        case .calls: return ["звонки", "calls"]
+        case .contacts: return ["контакты", "contacts", "люди"]
+        case .settings: return ["настройки", "settings", "профиль", "profile"]
         }
     }
 
@@ -63,7 +54,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     @Published var isLoading = false
     @Published var failure: String?
     @Published var detectedLabels: [String] = []
-    @Published var activeTab: MAXTab = .chats
 
     let webView: WKWebView
     private var progressObservation: NSKeyValueObservation?
@@ -111,96 +101,129 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         try { window.webkit.messageHandlers.maxair.postMessage(payload); } catch (e) {}
       };
 
-      const WORDS = ['чаты', 'звонки', 'контакты', 'настройки', 'chats', 'calls', 'contacts', 'settings'];
+      const labelOf = (el) => {
+        if (!el) return '';
+        const own = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+        if (own) return own;
+        const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) return t.slice(0, 20);
+        const img = el.querySelector('img[alt]');
+        return img ? (img.getAttribute('alt') || '').trim() : '';
+      };
 
-      function findBar() {
+      function findBars() {
+        const vw = window.innerWidth;
         const vh = window.innerHeight;
+        const out = [];
         const nodes = document.body.getElementsByTagName('*');
-        let best = null;
         for (let i = 0; i < nodes.length; i++) {
           const el = nodes[i];
-          if (el.children.length < 3) continue;
+          if (el.hasAttribute('data-maxair-bar')) continue;
+          if (el.children.length < 2) continue;
           const r = el.getBoundingClientRect();
-          if (!r || r.height < 30 || r.height > 160) continue;
-          if (r.width < window.innerWidth * 0.55) continue;
-          if (r.bottom < vh - 28) continue;
-          if (el.querySelector('input, textarea, [contenteditable="true"]')) continue;
-          const kids = Array.from(el.querySelectorAll('a,button,[role="button"],[role="link"],[role="tab"]'))
-            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 12 && b.height > 12; });
-          if (kids.length < 2) continue;
-          const texts = kids.map(k => (k.textContent || k.getAttribute('aria-label') || '').trim().toLowerCase());
-          const hits = texts.filter(t => WORDS.some(w => t.indexOf(w) >= 0)).length;
-          const score = hits * 200 + kids.length * 10 + (el.tagName === 'NAV' ? 50 : 0);
-          if (!best || score > best.score) best = { el, kids, score, hits };
+          if (!r || r.height < 34 || r.height > 170) continue;
+          if (r.width < vw * 0.6) continue;
+          if (vh - r.bottom > 32) continue;
+          if (el.querySelector('input, textarea, [contenteditable="true"], video')) continue;
+
+          let items = Array.from(el.querySelectorAll('a,button,[role="button"],[role="link"],[role="tab"]'))
+            .filter(k => { const b = k.getBoundingClientRect(); return b.width > 14 && b.height > 14; });
+          if (items.length < 2) {
+            items = Array.from(el.children).filter(k => {
+              const b = k.getBoundingClientRect();
+              return b.height >= 20 && b.width >= 20;
+            });
+          }
+          if (items.length < 2) continue;
+
+          let anchored = false;
+          let node = el;
+          let depth = 0;
+          while (node && node !== document.body && depth < 6) {
+            const pos = getComputedStyle(node).position;
+            if (pos === 'fixed' || pos === 'sticky' || pos === 'absolute') { anchored = true; break; }
+            node = node.parentElement;
+            depth++;
+          }
+
+          const labels = items.map(labelOf);
+          const known = labels.filter(t => t && ['чат','звон','контакт','настрой','профил','chat','call','contact','setting'].some(w => t.toLowerCase().indexOf(w) >= 0)).length;
+
+          out.push({ el, items, labels, anchored, known, score: (anchored ? 120 : 0) + items.length * 12 + known * 60 - Math.abs(72 - r.height) });
         }
-        return best;
+        return out;
       }
 
-      let lastSig = '';
+      let sig = '';
       window.__maxAirItems = [];
 
       window.__maxAirHide = () => {
-        const bar = findBar();
-        if (!bar) {
-          if (lastSig !== '') { lastSig = ''; window.__maxAirItems = []; send({ labels: [] }); }
+        const bars = findBars();
+        if (!bars.length) {
+          if (sig !== '') { sig = ''; window.__maxAirItems = []; send({ labels: [] }); }
           return;
         }
-        window.__maxAirItems = bar.kids;
-        bar.el.style.setProperty('visibility', 'hidden', 'important');
-        bar.el.style.setProperty('pointer-events', 'none', 'important');
-        bar.el.setAttribute('data-maxair-hidden', '1');
+        bars.sort((a, b) => b.score - a.score);
+        const best = bars[0];
+
+        const toHide = [best.el];
+        let p = best.el.parentElement;
+        let depth = 0;
+        while (p && p !== document.body && depth < 4) {
+          const r = p.getBoundingClientRect();
+          const pos = getComputedStyle(p).position;
+          if ((pos === 'fixed' || pos === 'absolute') && r.height <= 220 && r.width >= window.innerWidth * 0.6) {
+            toHide.push(p);
+          }
+          p = p.parentElement;
+          depth++;
+        }
+
+        toHide.forEach(el => {
+          el.setAttribute('data-maxair-bar', '1');
+          el.style.setProperty('visibility', 'hidden', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+        });
 
         if (!document.getElementById('maxair-pad')) {
           const st = document.createElement('style');
           st.id = 'maxair-pad';
-          st.textContent = 'body{padding-bottom:104px !important;}';
+          st.textContent = 'body{padding-bottom:96px !important;}';
           document.documentElement.appendChild(st);
         }
 
-        const labels = bar.kids.map(k => (k.textContent || k.getAttribute('aria-label') || '').trim()).filter(Boolean);
-        const sig = labels.join('|');
-        if (sig !== lastSig) { lastSig = sig; send({ labels: labels }); }
+        window.__maxAirItems = best.items;
+        const labels = best.labels.map(t => (t || '').trim());
+        const next = labels.join('|');
+        if (next !== sig) { sig = next; send({ labels: labels }); }
       };
 
       const fire = (target) => {
         const box = target.getBoundingClientRect();
-        const x = box.left + box.width / 2;
-        const y = box.top + box.height / 2;
-        ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(t => {
-          const ev = t.indexOf('pointer') === 0
-            ? new PointerEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y })
-            : new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-          target.dispatchEvent(ev);
+        const x = box.left + Math.max(1, box.width / 2);
+        const y = box.top + Math.max(1, box.height / 2);
+        ['pointerover','pointerenter','pointerdown','mousedown','pointerup','mouseup','click'].forEach(type => {
+          try {
+            const ev = type.indexOf('pointer') === 0
+              ? new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'touch' })
+              : new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+            target.dispatchEvent(ev);
+          } catch (e) {}
         });
       };
 
       window.__maxAirTapIndex = (index) => {
         const el = window.__maxAirItems[index];
         if (!el) return 'no-item';
-        try { fire(el); return 'clicked'; } catch (e) { return 'error'; }
-      };
-
-      window.__maxAirTap = (label) => {
-        const want = (label || '').trim().toLowerCase();
-        const nodes = document.body.getElementsByTagName('*');
-        for (let i = 0; i < nodes.length; i++) {
-          if ((nodes[i].textContent || '').trim().toLowerCase() !== want) continue;
-          let node = nodes[i];
-          let depth = 0;
-          while (node && node !== document.body && depth < 10) {
-            const role = node.getAttribute('role');
-            if (node.tagName === 'A' || node.tagName === 'BUTTON' || role === 'button' || role === 'link' || role === 'tab') {
-              try { fire(node); return 'clicked'; } catch (e) { return 'error'; }
-            }
-            node = node.parentElement;
-            depth++;
-          }
-        }
-        return 'not-found';
+        try {
+          const inner = el.querySelector('a, button, [role="button"], [role="link"], [role="tab"]');
+          fire(inner || el);
+          return 'clicked';
+        } catch (e) { return 'error'; }
       };
 
       window.__maxAirHide();
-      setInterval(window.__maxAirHide, 800);
+      setInterval(window.__maxAirHide, 600);
       try {
         new MutationObserver(() => window.__maxAirHide())
           .observe(document.documentElement, { childList: true, subtree: true });
@@ -253,37 +276,22 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     func tap(_ tab: MAXTab) {
-        activeTab = tab
-
-        if let index = indexFor(tab) {
-            webView.evaluateJavaScript("window.__maxAirTapIndex(\(index))") { [weak self] result, _ in
-                guard let self else { return }
-                if (result as? String) != "clicked" {
-                    self.tapByText(tab)
-                }
+        webView.evaluateJavaScript("window.__maxAirHide(); window.__maxAirTapIndex(\(indexFor(tab)))") { [weak self] result, _ in
+            guard let self else { return }
+            if (result as? String) != "clicked" {
+                self.openByPath(tab)
             }
-            return
         }
-        tapByText(tab)
     }
 
-    private func indexFor(_ tab: MAXTab) -> Int? {
+    private func indexFor(_ tab: MAXTab) -> Int {
         for (index, label) in detectedLabels.enumerated() {
             let lowered = label.lowercased()
             if tab.aliases.contains(where: { lowered.contains($0) }) {
                 return index
             }
         }
-        return nil
-    }
-
-    private func tapByText(_ tab: MAXTab) {
-        webView.evaluateJavaScript("window.__maxAirHide(); window.__maxAirTap('\(tab.title)')") { [weak self] result, _ in
-            guard let self else { return }
-            if (result as? String) == "not-found" || (result as? String) == "no-item" {
-                self.openByPath(tab)
-            }
-        }
+        return tab.rawValue
     }
 
     private func openByPath(_ tab: MAXTab) {
@@ -331,7 +339,7 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction,
+                 forNavigationAction navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
             webView.load(URLRequest(url: url))

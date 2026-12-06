@@ -3,90 +3,22 @@ import UIKit
 
 struct RootView: View {
     @EnvironmentObject private var session: MAXWebSession
+    @State private var selection: MAXTab = .chats
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color(.systemBackground).ignoresSafeArea()
-
-            MAXWebView(session: session)
-                .ignoresSafeArea(.keyboard)
-
-            if session.isLoading {
-                ProgressBar(value: session.progress)
-            }
-
-            if let failure = session.failure {
-                Color(.systemBackground).ignoresSafeArea()
-                ConnectionView(text: failure) {
-                    Haptics.tap()
-                    session.reload()
-                }
+        TabView(selection: $selection) {
+            ForEach(MAXTab.allCases) { tab in
+                MAXWebView(session: session)
+                    .tag(tab)
+                    .tabItem {
+                        Label(tab.title, systemImage: tab.icon)
+                    }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !session.detectedLabels.isEmpty {
-                CustomTabBar(selection: Binding(
-                    get: { session.activeTab },
-                    set: { session.tap($0) }
-                ))
-                .padding(.horizontal, 14)
-                .padding(.bottom, 2)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        .tint(Theme.accent)
+        .onChange(of: selection) { _, value in
+            session.tap(value)
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.85), value: session.detectedLabels.isEmpty)
         .onAppear { session.loadIfNeeded() }
-    }
-}
-
-private struct ProgressBar: View {
-    let value: Double
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(.clear)
-                Capsule()
-                    .fill(Theme.brand)
-                    .frame(width: max(28, proxy.size.width * min(max(value, 0.04), 1)), height: 3)
-                    .animation(.easeOut(duration: 0.25), value: value)
-            }
-        }
-        .frame(height: 3)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .allowsHitTesting(false)
-    }
-}
-
-struct ConnectionView: View {
-    let text: String
-    let retry: () -> Void
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(Theme.accent)
-
-            Text(text)
-                .font(.headline)
-                .multilineTextAlignment(.center)
-
-            Text("Проверьте интернет и попробуйте снова.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            Button(action: retry) {
-                Text("Повторить")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 26)
-                    .padding(.vertical, 12)
-                    .background(Theme.brand, in: Capsule())
-                    .foregroundStyle(.white)
-            }
-        }
-        .padding(30)
-        .frame(maxWidth: 320)
     }
 }
