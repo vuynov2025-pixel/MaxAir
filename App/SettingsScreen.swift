@@ -2,7 +2,6 @@ import SwiftUI
 import LocalAuthentication
 
 struct SettingsScreen: View {
-    let onSignOut: () -> Void
 
     @EnvironmentObject private var session: MAXWebSession
     @AppStorage("maxair.theme") private var theme = "system"
@@ -61,7 +60,7 @@ struct SettingsScreen: View {
                             }
                             Divider().opacity(0.5)
                             row(title: "Выйти из MAX", icon: "rectangle.portrait.and.arrow.right", tint: Color(hex: 0xFF5A5A)) {
-                                onSignOut()
+                                session.signOut { }
                             }
                         }
 

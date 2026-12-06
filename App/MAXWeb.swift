@@ -6,10 +6,11 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     static let shared = MAXWebSession()
     static let home = URL(string: "https://web.max.ru/")!
 
+    static let safariUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+
     @Published var progress: Double = 0
     @Published var isLoading = false
     @Published var failure: String?
-    @Published var title: String = "MAX"
 
     let webView: WKWebView
     private var progressObservation: NSKeyValueObservation?
@@ -20,6 +21,8 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.websiteDataStore = .default()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.limitsNavigationsToAppBoundDomains = false
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -27,9 +30,10 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
+        webView.isOpaque = true
+        webView.scrollView.backgroundColor = .systemBackground
+        webView.customUserAgent = Self.safariUserAgent
+        webView.scrollView.contentInsetAdjustmentBehavior = .automatic
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
             let value = view.estimatedProgress
@@ -45,16 +49,15 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     func load() {
         failure = nil
         isLoading = true
-        webView.load(URLRequest(url: Self.home))
+        var request = URLRequest(url: Self.home)
+        request.setValue(Self.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("ru-RU,ru;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+        webView.load(request)
     }
 
     func reload() {
         failure = nil
-        if webView.url == nil {
-            load()
-        } else {
-            webView.reload()
-        }
+        if webView.url == nil { load() } else { webView.reload() }
     }
 
     func clearCache() {
@@ -81,9 +84,6 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
-        if let title = webView.title, !title.isEmpty {
-            self.title = title
-        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -101,26 +101,13 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url else {
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
             decisionHandler(.allow)
             return
         }
 
-        if let scheme = url.scheme, !["http", "https", "about", "data", "blob"].contains(scheme) {
-            UIApplication.shared.open(url)
-            decisionHandler(.cancel)
-            return
-        }
-
-        if let host = url.host,
-           host.hasSuffix("max.ru") || host.hasSuffix("oneme.ru") || host.hasSuffix("vk.com") {
+        if ["http", "https", "about", "data", "blob", "javascript"].contains(scheme) {
             decisionHandler(.allow)
-            return
-        }
-
-        if navigationAction.targetFrame == nil {
-            webView.load(URLRequest(url: url))
-            decisionHandler(.cancel)
             return
         }
 
@@ -136,6 +123,52 @@ final class MAXWebSession: NSObject, ObservableObject, WKNavigationDelegate, WKU
             webView.load(URLRequest(url: url))
         }
         return nil
+    }
+
+    func webView(_ webView: WKWebView,
+                 requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.grant)
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "ОК", style: .default) { _ in completionHandler() })
+        TopPresenter.present(alert)
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "ОК", style: .default) { _ in completionHandler(true) })
+        TopPresenter.present(alert)
+    }
+}
+
+enum TopPresenter {
+    static func top() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        var controller = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let presented = controller?.presentedViewController {
+            controller = presented
+        }
+        return controller
+    }
+
+    static func present(_ controller: UIViewController) {
+        DispatchQueue.main.async {
+            top()?.present(controller, animated: true)
+        }
     }
 }
 

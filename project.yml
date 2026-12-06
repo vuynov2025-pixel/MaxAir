@@ -37,6 +37,11 @@ targets:
         NSFaceIDUsageDescription: "Face ID защищает переписку при возврате в приложение."
         NSCameraUsageDescription: "Камера нужна для фото и видеозвонков внутри MAX."
         NSMicrophoneUsageDescription: "Микрофон нужен для голосовых сообщений и звонков MAX."
+        WKAppBoundDomains:
+          - web.max.ru
+          - max.ru
+          - oneme.ru
+          - api.oneme.ru
         NSPhotoLibraryUsageDescription: "Доступ к фото нужен, чтобы отправлять снимки в чатах MAX."
     settings:
       base:
