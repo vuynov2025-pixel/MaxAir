@@ -4,7 +4,6 @@ import LocalAuthentication
 
 @main
 struct MaxAirApp: App {
-    @StateObject private var session = MAXWebSession.shared
     @AppStorage("maxair.theme") private var theme = "system"
     @AppStorage("maxair.faceid") private var faceID = false
     @Environment(\.scenePhase) private var scenePhase
@@ -22,7 +21,6 @@ struct MaxAirApp: App {
         WindowGroup {
             ZStack {
                 RootView()
-                    .environmentObject(session)
 
                 if locked {
                     LockScreen {
